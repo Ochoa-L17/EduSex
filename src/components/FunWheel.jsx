@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { playSound } from '../utils/sound';
 
 const WHEEL_SECTORS = [
@@ -144,7 +144,10 @@ const TRIVIA_QUESTIONS = [
 export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrate }) {
   const [spinning, setSpinning] = useState(false);
   const [rotation, setRotation] = useState(0);
+  const [needleAngle, setNeedleAngle] = useState(0);
+  const [pegsChaserPhase, setPegsChaserPhase] = useState(0);
   const [prize, setPrize] = useState(null);
+
   const [totalSpins, setTotalSpins] = useState(() => {
     try {
       const saved = localStorage.getItem('edusex_wheel_spins');
@@ -167,7 +170,60 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
   const [selectedTriviaOption, setSelectedTriviaOption] = useState(null);
   const [activeTabMode, setActiveTabMode] = useState('ruleta'); // 'ruleta' | 'coleccion'
 
-  const audioIntervalRef = useRef(null);
+  const animRef = useRef(null);
+  const lastSoundTimeRef = useRef(0);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (animRef.current) cancelAnimationFrame(animRef.current);
+    };
+  }, []);
+
+  // Handle spin finish logic
+  const handleSpinFinish = useCallback((targetIndex) => {
+    const landed = WHEEL_SECTORS[targetIndex];
+    setPrize(landed);
+    setSpinning(false);
+    playSound('fanfare', soundEnabled);
+
+    setTotalSpins((prev) => {
+      const next = prev + 1;
+      try {
+        localStorage.setItem('edusex_wheel_spins', String(next));
+      } catch {}
+      return next;
+    });
+
+    setUnlockedBadges((prev) => {
+      if (!prev.includes(landed.id)) {
+        const nextBadges = [...prev, landed.id];
+        try {
+          localStorage.setItem('edusex_wheel_badges', JSON.stringify(nextBadges));
+        } catch {}
+        return nextBadges;
+      }
+      return prev;
+    });
+
+    if (landed.type === 'streak') {
+      setStreak((prev) => prev + 2);
+    }
+
+    if (landed.type === 'trivia') {
+      const randomQ = TRIVIA_QUESTIONS[Math.floor(Math.random() * TRIVIA_QUESTIONS.length)];
+      setCurrentTrivia(randomQ);
+    } else {
+      if (landed.xp) {
+        setScore((prev) => prev + landed.xp);
+        setTotalXpWon((prev) => prev + landed.xp);
+      }
+    }
+
+    if (onCelebrate) {
+      onCelebrate();
+    }
+  }, [onCelebrate, setScore, setStreak, soundEnabled]);
 
   const spinWheel = () => {
     if (spinning) return;
@@ -184,70 +240,75 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
     // Pick random target sector index (0 to 7)
     const targetIndex = Math.floor(Math.random() * numSectors);
 
-    // To align sector center with pointer at top (0 deg):
-    // Slice i is centered at: i * 45 + 22.5 deg.
-    // When wheel rotates by R deg, needle at 0 deg points to: (360 - (R % 360)) % 360.
-    // We want: (360 - (R % 360)) = targetIndex * 45 + 22.5.
+    // Target angle calculation:
+    // Sector i center is at i * 45 + 22.5 deg.
+    // When wheel rotates by R deg, 12 o'clock pointer points to: (360 - (R % 360)) % 360.
     const sliceCenterAngle = targetIndex * sectorAngle + sectorAngle / 2;
     const extraSpins = 360 * 5; // 5 full turns minimum
     const currentModulo = rotation % 360;
-    const targetModulo = 360 - sliceCenterAngle;
+    const targetModulo = (360 - sliceCenterAngle) % 360;
 
     let delta = targetModulo - currentModulo;
     if (delta <= 0) delta += 360;
 
-    const finalRotation = rotation + extraSpins + delta;
-    setRotation(finalRotation);
+    const totalDistance = extraSpins + delta;
+    const finalTargetRotation = rotation + totalDistance;
 
-    // Audio tick simulation
-    let ticks = 0;
-    audioIntervalRef.current = setInterval(() => {
-      ticks++;
-      if (ticks % 2 === 0) playSound('tick', soundEnabled);
-      if (ticks > 28) clearInterval(audioIntervalRef.current);
-    }, 110);
+    const startTime = performance.now();
+    const duration = 3800; // ms
+    const startRot = rotation;
+    let lastPegIndex = Math.floor(startRot / 15);
 
-    setTimeout(() => {
-      clearInterval(audioIntervalRef.current);
-      const landed = WHEEL_SECTORS[targetIndex];
-      setPrize(landed);
-      setSpinning(false);
-      playSound('fanfare', soundEnabled);
+    const animate = (now) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
 
-      const newSpins = totalSpins + 1;
-      setTotalSpins(newSpins);
-      try {
-        localStorage.setItem('edusex_wheel_spins', String(newSpins));
-      } catch {}
+      // Quartic ease-out curve for natural physical deceleration
+      const easeProgress = 1 - Math.pow(1 - progress, 3.8);
+      const currentRot = startRot + totalDistance * easeProgress;
+      const speed = 1 - progress; // 1 down to 0
 
-      // Unlock badge in collection
-      if (!unlockedBadges.includes(landed.id)) {
-        const nextBadges = [...unlockedBadges, landed.id];
-        setUnlockedBadges(nextBadges);
-        try {
-          localStorage.setItem('edusex_wheel_badges', JSON.stringify(nextBadges));
-        } catch {}
-      }
-
-      // Handle rewards
-      if (landed.type === 'streak') {
-        setStreak((prev) => prev + 2);
-      }
-
-      if (landed.type === 'trivia') {
-        const randomQ = TRIVIA_QUESTIONS[Math.floor(Math.random() * TRIVIA_QUESTIONS.length)];
-        setCurrentTrivia(randomQ);
-      } else {
-        if (landed.xp) {
-          setScore((prev) => prev + landed.xp);
-          setTotalXpWon((prev) => prev + landed.xp);
+      // Peg detection for sound and lights
+      const currentPegIndex = Math.floor(currentRot / 15);
+      if (currentPegIndex !== lastPegIndex) {
+        lastPegIndex = currentPegIndex;
+        // Sound throttle for audio stability at peak speed
+        if (now - lastSoundTimeRef.current > 32 || speed < 0.35) {
+          playSound('tick', soundEnabled);
+          lastSoundTimeRef.current = now;
         }
       }
 
-      if (onCelebrate) {
-        onCelebrate();
+      // Needle deflection physics:
+      // Peg hits needle at 12 o'clock and pushes it clockwise (positive angle)
+      // Then peg slips off and needle recoils with spring damper
+      const pegPhase = (currentRot % 15) / 15; // 0 to 1
+      let deflection = 0;
+      if (progress < 1) {
+        const maxDeflection = 12 + speed * 15; // up to 27 deg at top speed, down to 12 deg
+        if (pegPhase < 0.62) {
+          deflection = (pegPhase / 0.62) * maxDeflection;
+        } else {
+          const snap = (pegPhase - 0.62) / 0.38;
+          deflection = maxDeflection * (1 - snap) * Math.cos(snap * Math.PI * 1.6) * -0.45;
+        }
       }
-    }, 3600);
+
+      setRotation(currentRot);
+      setNeedleAngle(deflection);
+      setPegsChaserPhase(Math.floor(elapsed / 70));
+
+      if (progress < 1) {
+        animRef.current = requestAnimationFrame(animate);
+      } else {
+        // Settle smoothly
+        setRotation(finalTargetRotation);
+        setNeedleAngle(0);
+        handleSpinFinish(targetIndex);
+      }
+    };
+
+    animRef.current = requestAnimationFrame(animate);
   };
 
   const handleTriviaAnswer = (optionIdx) => {
@@ -262,19 +323,18 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
       setTotalXpWon((x) => x + 150);
     } else {
       playSound('wrong', soundEnabled);
-      setScore((s) => s + 40); // consolation XP for participating
+      setScore((s) => s + 40);
       setTotalXpWon((x) => x + 40);
     }
   };
 
-  // SVG Geometry Calculation for 8-slice wheel
+  // SVG Geometry Calculation
   const size = 380;
   const cx = size / 2;
   const cy = size / 2;
   const radius = 160;
   const sliceAngle = 360 / WHEEL_SECTORS.length;
 
-  // Pegs around rim
   const numPegs = 24;
   const pegRadius = 173;
 
@@ -285,10 +345,10 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
         <span className="section-tag" style={{ background: '#E8DFF5', color: '#6A4C93' }}>
           🎡 RULETA PASTEL DEL SABER
         </span>
-        <h3 className="wheel-title">Ruleta Mágica de Premios y Curiosidades</h3>
+        <h3 className="wheel-title">Ruleta Mágica con Bolitas Luminosas</h3>
         <p className="wheel-sub">
-          ¡Gira la ruleta interactiva para ganar puntos XP, activar desafíos flash, obtener tips de
-          autocuidado y completar tu colección de 8 sellos saludables!
+          ¡Observa cómo la aguja vibra y golpea con el movimiento de cada bolita! Gira para ganar XP,
+          activar trivias relámpago y coleccionar sellos.
         </p>
 
         {/* Tab Switcher: Ruleta vs Colección */}
@@ -326,20 +386,40 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
 
           {/* Wheel Stage */}
           <div className="wheel-svg-stage">
-            {/* Pointer / Needle at 12 o'clock */}
-            <div className="wheel-needle-top">
-              <svg width="44" height="52" viewBox="0 0 44 52" fill="none">
+            {/* The Dynamic Arrow / Needle reacting to pegs */}
+            <div
+              className={`wheel-needle-top ${spinning ? 'needle-active-spin' : ''}`}
+              style={{
+                transform: `translateX(-50%) rotate(${needleAngle}deg)`,
+              }}
+            >
+              <svg width="46" height="56" viewBox="0 0 46 56" fill="none">
+                <defs>
+                  <linearGradient id="needleGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#FF8FAB" />
+                    <stop offset="50%" stopColor="#FF4D6D" />
+                    <stop offset="100%" stopColor="#C9184A" />
+                  </linearGradient>
+                  <filter id="needleShadow" x="-20%" y="-20%" width="140%" height="140%">
+                    <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#591626" floodOpacity="0.3" />
+                  </filter>
+                </defs>
+
+                {/* Arrow Pointer Body */}
                 <path
-                  d="M22 50L6 14C3 8 7 2 14 2H30C37 2 41 8 38 14L22 50Z"
-                  fill="#FF6B8B"
+                  d="M23 54L7 16C4 10 8 3 15 3H31C38 3 42 10 39 16L23 54Z"
+                  fill="url(#needleGradient)"
                   stroke="#FFFFFF"
-                  strokeWidth="3"
+                  strokeWidth="2.8"
+                  filter="url(#needleShadow)"
                 />
-                <circle cx="22" cy="12" r="5" fill="#FFFFFF" />
+                {/* Center Pivot Pin */}
+                <circle cx="23" cy="14" r="6" fill="#FFFFFF" stroke="#E0D4EC" strokeWidth="1.5" />
+                <circle cx="23" cy="14" r="2.5" fill="#FF4D6D" />
               </svg>
             </div>
 
-            {/* Complete SVG Wheel */}
+            {/* Complete SVG Wheel with Glowing Animated Pegs */}
             <svg
               className="wheel-svg-canvas"
               width={size}
@@ -347,18 +427,44 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
               viewBox={`0 0 ${size} ${size}`}
               style={{
                 transform: `rotate(${rotation}deg)`,
-                transition: spinning
-                  ? 'transform 3.5s cubic-bezier(0.15, 0.9, 0.25, 1)'
-                  : 'none',
               }}
             >
               <defs>
                 <filter id="wheelShadow" x="-10%" y="-10%" width="120%" height="120%">
-                  <feDropShadow dx="0" dy="6" stdDeviation="8" floodColor="#8E78A8" floodOpacity="0.2" />
+                  <feDropShadow dx="0" dy="6" stdDeviation="8" floodColor="#8E78A8" floodOpacity="0.25" />
                 </filter>
+                <filter id="pegGlowFilter" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="3" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+
+                {/* 3D Pearl Peg Gradients */}
+                <radialGradient id="pegGold">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="45%" stopColor="#FFE066" />
+                  <stop offset="100%" stopColor="#E5B238" />
+                </radialGradient>
+                <radialGradient id="pegPink">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="45%" stopColor="#FF8FAB" />
+                  <stop offset="100%" stopColor="#E06D8C" />
+                </radialGradient>
+                <radialGradient id="pegMint">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="45%" stopColor="#70D6BC" />
+                  <stop offset="100%" stopColor="#48A890" />
+                </radialGradient>
+                <radialGradient id="pegSuperGlow">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="30%" stopColor="#FFF275" />
+                  <stop offset="100%" stopColor="#FF6B8B" />
+                </radialGradient>
               </defs>
 
-              {/* Outer Golden Rim */}
+              {/* Outer Golden/Pastel Rim */}
               <circle
                 cx={cx}
                 cy={cy}
@@ -369,24 +475,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                 filter="url(#wheelShadow)"
               />
 
-              {/* Outer Pegs / Light Bulbs */}
-              {Array.from({ length: numPegs }).map((_, idx) => {
-                const pegAngle = (360 / numPegs) * idx * (Math.PI / 180);
-                const px = cx + pegRadius * Math.cos(pegAngle);
-                const py = cy + pegRadius * Math.sin(pegAngle);
-                return (
-                  <circle
-                    key={`peg-${idx}`}
-                    cx={px}
-                    cy={py}
-                    r="4.5"
-                    fill={idx % 2 === 0 ? '#FFD166' : '#FF8FAB'}
-                    stroke="#FFFFFF"
-                    strokeWidth="1.5"
-                  />
-                );
-              })}
-
               {/* Slices Group */}
               <g id="wheel-slices-group">
                 {WHEEL_SECTORS.map((sector, i) => {
@@ -394,7 +482,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                   const endAngle = (i + 1) * sliceAngle;
                   const midAngle = (startAngle + endAngle) / 2;
 
-                  // Radians for SVG arc (starting at 12 o'clock = -90 deg)
                   const r1 = (startAngle - 90) * (Math.PI / 180);
                   const r2 = (endAngle - 90) * (Math.PI / 180);
                   const rMid = (midAngle - 90) * (Math.PI / 180);
@@ -404,7 +491,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                   const x2 = cx + radius * Math.cos(r2);
                   const y2 = cy + radius * Math.sin(r2);
 
-                  // Label coordinates along radius
                   const iconDist = 118;
                   const textDist = 88;
                   const ix = cx + iconDist * Math.cos(rMid);
@@ -414,7 +500,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
 
                   return (
                     <g key={sector.id} className="svg-slice-group">
-                      {/* Pie Wedge Path */}
                       <path
                         d={`M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 0 1 ${x2} ${y2} Z`}
                         fill={sector.color}
@@ -422,7 +507,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                         strokeWidth="3.5"
                       />
 
-                      {/* Icon */}
                       <text
                         x={ix}
                         y={iy + 5}
@@ -433,7 +517,6 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                         {sector.icon}
                       </text>
 
-                      {/* Title */}
                       <text
                         x={tx}
                         y={ty + 4}
@@ -446,6 +529,64 @@ export default function FunWheel({ setScore, setStreak, soundEnabled, onCelebrat
                       >
                         {sector.title}
                       </text>
+                    </g>
+                  );
+                })}
+              </g>
+
+              {/* 24 ANIMATED PEGS / BOLITAS LUMINOSAS */}
+              <g id="wheel-pegs-group">
+                {Array.from({ length: numPegs }).map((_, idx) => {
+                  const pegAngleDeg = (360 / numPegs) * idx;
+                  const pegRad = (pegAngleDeg - 90) * (Math.PI / 180);
+                  const px = cx + pegRadius * Math.cos(pegRad);
+                  const py = cy + pegRadius * Math.sin(pegRad);
+
+                  // Calculate world angle to detect if this peg is near top needle (12 o'clock)
+                  const worldAngle = ((pegAngleDeg + rotation) % 360 + 360) % 360;
+                  const isNearTop = worldAngle < 8 || worldAngle > 352;
+
+                  // Chasing light wave effect
+                  const isChaserWave = (idx + pegsChaserPhase) % 4 === 0;
+                  const isLit = spinning ? isChaserWave || isNearTop : isNearTop;
+
+                  let fillGrad = 'url(#pegGold)';
+                  if (idx % 3 === 1) fillGrad = 'url(#pegPink)';
+                  if (idx % 3 === 2) fillGrad = 'url(#pegMint)';
+                  if (isLit) fillGrad = 'url(#pegSuperGlow)';
+
+                  const bulbRadius = isLit ? 6.5 : 4.6;
+
+                  return (
+                    <g key={`peg-${idx}`}>
+                      {/* Outer Glow Halo when active */}
+                      {isLit && (
+                        <circle
+                          cx={px}
+                          cy={py}
+                          r={bulbRadius + 3.5}
+                          fill="#FFF275"
+                          opacity="0.6"
+                          filter="url(#pegGlowFilter)"
+                        />
+                      )}
+                      {/* 3D Bulb Body */}
+                      <circle
+                        cx={px}
+                        cy={py}
+                        r={bulbRadius}
+                        fill={fillGrad}
+                        stroke="#FFFFFF"
+                        strokeWidth="1.6"
+                      />
+                      {/* Small Specular Sparkle */}
+                      <circle
+                        cx={px - 1.5}
+                        cy={py - 1.5}
+                        r="1.4"
+                        fill="#FFFFFF"
+                        opacity="0.9"
+                      />
                     </g>
                   );
                 })}

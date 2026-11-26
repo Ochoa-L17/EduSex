@@ -70,17 +70,18 @@ export const playSound = (type, enabled = true) => {
       osc.start(now);
       osc.stop(now + 0.18);
     } else if (type === 'tick') {
-      // Wheel tick
+      // Crisp mechanical flapper / peg click
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(900, now);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1150, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.022);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.03);
+      osc.stop(now + 0.025);
     } else if (type === 'fanfare') {
       // Cheerful xylophone celebration
       const melody = [
