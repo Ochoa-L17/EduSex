@@ -5,6 +5,9 @@
 .edusex-app-wrapper {
   position: relative;
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -516,6 +519,7 @@
   position: relative;
   text-align: center;
   padding: 50px 10px 30px;
+  overflow: hidden;
 }
 
 .hero-glow-1,
@@ -913,23 +917,13 @@
 /* Stage & SVG */
 .wheel-svg-stage {
   position: relative;
-  width: 380px;
-  height: 380px;
+  width: min(380px, 100%);
+  max-width: 380px;
+  aspect-ratio: 1 / 1;
   margin: 0 auto 24px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-@media (max-width: 480px) {
-  .wheel-svg-stage {
-    width: 320px;
-    height: 320px;
-  }
-  .wheel-svg-canvas {
-    width: 320px !important;
-    height: 320px !important;
-  }
 }
 
 .wheel-needle-top {
@@ -955,8 +949,9 @@
 }
 
 .wheel-svg-canvas {
-  width: 380px;
-  height: 380px;
+  width: 100%;
+  height: 100%;
+  display: block;
   user-select: none;
 }
 
@@ -3141,15 +3136,26 @@
   }
 }
 
-/* Celulares estándar (<= 680px) */
-@media (max-width: 680px) {
+/* Celulares (<= 768px): el header queda fijo arriba de la página (no se mueve al hacer scroll ni hacia los lados) */
+@media (max-width: 768px) {
   .navbar-container {
+    position: relative;
+    top: auto;
     height: 64px;
   }
-  .mobile-nav-backdrop,
+  .mobile-nav-backdrop {
+    top: 0;
+    height: 100vh;
+  }
   .mobile-drawer {
-    top: 64px;
-    max-height: calc(100vh - 64px);
+    position: absolute;
+    top: 100%;
+    left: 0;
+    max-height: 75vh;
+  }
+  .section-container,
+  .game-section {
+    scroll-margin-top: 16px;
   }
   .navbar-content {
     padding: 0 12px;
@@ -3195,6 +3201,14 @@
   }
   .myth-actions-row {
     grid-template-columns: 1fr;
+  }
+  .traffic-grid,
+  .prep-pep-grid,
+  .phrases-grid {
+    grid-template-columns: 1fr;
+  }
+  .main-content {
+    padding: 0 14px 80px;
   }
   .floating-sos-btn {
     bottom: 14px;
