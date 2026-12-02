@@ -20,9 +20,17 @@ function App() {
   const [streak, setStreak] = useState(2);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [quickSosModal, setQuickSosModal] = useState(false);
+  const [itsFloatingOpen, setItsFloatingOpen] = useState(false);
 
   // Confetti canvas ref for party mode
   const partyCanvasRef = useRef(null);
+
+  const handleNavigateTab = useCallback((tab) => {
+    setActiveTab(tab);
+    if (tab === 'its' && typeof window !== 'undefined' && window.innerWidth <= 768) {
+      setItsFloatingOpen(true);
+    }
+  }, []);
 
   // Scroll to section when tab changes
   useEffect(() => {
@@ -113,7 +121,7 @@ function App() {
       {/* Perfectly Leveled Pastel Navbar */}
       <Navbar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleNavigateTab}
         score={score}
         streak={streak}
         soundEnabled={soundEnabled}
@@ -124,9 +132,9 @@ function App() {
       <main className="main-content">
         {/* Hero Section */}
         <Hero
-          onStartGame={() => setActiveTab('juego')}
-          onExploreIts={() => setActiveTab('its')}
-          onOpenMyths={() => setActiveTab('mitos')}
+          onStartGame={() => handleNavigateTab('juego')}
+          onExploreIts={() => handleNavigateTab('its')}
+          onOpenMyths={() => handleNavigateTab('mitos')}
           onOpenWheel={() => {
             const el = document.getElementById('ruleta');
             if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -136,10 +144,7 @@ function App() {
 
         {/* Fun Mascot Companion Card */}
         <section className="companion-wrapper">
-          <PetCompanion
-            soundEnabled={soundEnabled}
-            onAddReaction={(emoji) => setLatestReaction(emoji)}
-          />
+          <PetCompanion soundEnabled={soundEnabled} />
         </section>
 
         {/* Infinite Word Game Section */}
@@ -162,7 +167,11 @@ function App() {
         </section>
 
         {/* Detailed ITS Explorer */}
-        <ItsExplorer soundEnabled={soundEnabled} />
+        <ItsExplorer
+          soundEnabled={soundEnabled}
+          isFloatingOpen={itsFloatingOpen}
+          setIsFloatingOpen={setItsFloatingOpen}
+        />
 
         {/* Interactive Myths vs Reality */}
         <MythBuster
@@ -229,7 +238,7 @@ function App() {
       )}
 
       {/* Footer */}
-      <Footer onNavClick={(tab) => setActiveTab(tab)} />
+      <Footer onNavClick={handleNavigateTab} />
     </div>
   );
 }
